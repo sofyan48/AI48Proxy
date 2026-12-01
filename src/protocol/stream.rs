@@ -12,6 +12,7 @@ pub struct StreamTranslator {
     started: bool,
     pub complete: bool,
     blocks: BTreeMap<u64, u64>,
+    tool_arguments_seen: std::collections::BTreeSet<u64>,
     next_block: u64,
     text_block: Option<u64>,
     input: Option<Value>,
@@ -33,6 +34,7 @@ impl StreamTranslator {
             started: false,
             complete: false,
             blocks: BTreeMap::new(),
+            tool_arguments_seen: std::collections::BTreeSet::new(),
             next_block: 0,
             text_block: None,
             input: None,
@@ -163,16 +165,32 @@ impl StreamTranslator {
                     // Thinking signatures only matter for Claude-native replay.
                     "signature_delta" => (),
                     "input_json_delta" => {
-                        let index = self
+                        let block = uint(&v["index"])?;
+                        let index = *self
                             .blocks
-                            .get(&uint(&v["index"])?)
+                            .get(&block)
                             .ok_or_else(|| invalid("unknown tool block"))?;
-                        self.chunk(out,json!({"tool_calls":[{"index":index,"function":{"arguments":string(&delta["partial_json"])?}}]}),Value::Null);
+                        let arguments = string(&delta["partial_json"])?;
+                        if !arguments.is_empty() {
+                            self.tool_arguments_seen.insert(block);
+                            self.chunk(out,json!({"tool_calls":[{"index":index,"function":{"arguments":arguments}}]}),Value::Null);
+                        }
                     }
                     _ => return Err(unsupported("Claude stream delta")),
                 }
             }
-            "content_block_stop" => (),
+            "content_block_stop" => {
+                if let Some(block) = v["index"].as_u64()
+                    && let Some(index) = self.blocks.get(&block)
+                    && self.tool_arguments_seen.insert(block)
+                {
+                    self.chunk(
+                        out,
+                        json!({"tool_calls":[{"index":index,"function":{"arguments":"{}"}}]}),
+                        Value::Null,
+                    );
+                }
+            }
             "message_delta" if self.started => {
                 if let Some(u) = v.get("usage").and_then(Value::as_object) {
                     self.usage.as_object_mut().unwrap().extend(u.clone());

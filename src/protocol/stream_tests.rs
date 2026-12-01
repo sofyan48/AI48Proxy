@@ -1,4 +1,52 @@
 use super::*;
+#[test]
+fn claude_tool_arguments_stream_immediately_and_default_only_when_empty() {
+    for fragments in [vec![], vec![""], vec!["{\"x\":", "1}"], vec!["{}"]] {
+        let mut t = StreamTranslator::new(Format::ClaudeMessages, "alias", 42);
+        let mut feed = |event: Value| {
+            let wire = format!("data: {event}\n\n");
+            let mut out = Vec::new();
+            for byte in wire.bytes() {
+                out.extend(t.feed(&[byte]).unwrap());
+            }
+            String::from_utf8(out).unwrap()
+        };
+        feed(json!({"type":"message_start","message":{"id":"r","usage":{}}}));
+        for block in [2, 5] {
+            let opening = feed(
+                json!({"type":"content_block_start","index":block,"content_block":{"type":"tool_use","id":format!("c{block}"),"name":"f","input":{}}}),
+            );
+            assert!(opening.contains("\"arguments\":\"\""));
+            for fragment in &fragments {
+                let out = feed(
+                    json!({"type":"content_block_delta","index":block,"delta":{"type":"input_json_delta","partial_json":fragment}}),
+                );
+                if fragment.is_empty() {
+                    assert!(out.is_empty());
+                } else {
+                    let chunk: Value =
+                        serde_json::from_str(out.trim().strip_prefix("data: ").unwrap()).unwrap();
+                    assert_eq!(
+                        chunk["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"],
+                        *fragment
+                    );
+                }
+            }
+            let stop = json!({"type":"content_block_stop","index":block});
+            let out = feed(stop.clone());
+            if fragments.iter().all(|fragment| fragment.is_empty()) {
+                assert!(out.contains("\"arguments\":\"{}\""));
+            } else {
+                assert!(out.is_empty());
+            }
+            assert!(feed(stop).is_empty());
+        }
+        feed(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{}}));
+        assert!(feed(json!({"type":"message_stop"})).ends_with("data: [DONE]\n\n"));
+        t.finish().unwrap();
+    }
+}
+
 fn fixture(from: Format, events: &[Value], done: bool) -> (StreamTranslator, String) {
     let mut wire = events
         .iter()

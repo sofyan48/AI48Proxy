@@ -44,6 +44,33 @@ fn codex_normalization_fixture() {
     assert!(continued.get("previous_response_id").is_none());
 }
 
+// Upstream c5e4a6d6: Codex accepts ultrafast while fast aliases priority.
+#[test]
+fn codex_service_tier_upstream_regression() {
+    for (tier, expected) in [
+        (json!("priority"), Some("priority")),
+        (json!("  Fast  "), Some("priority")),
+        (json!("  ULTRAFAST  "), Some("ultrafast")),
+        (json!("default"), None),
+        (json!(""), None),
+        (json!(1), None),
+        (Value::Null, None),
+    ] {
+        let mut body = json!({"input":"hello", "service_tier":tier});
+        codex::normalize_request(&mut body, "gpt-fixture").unwrap();
+        assert_eq!(body.get("service_tier").and_then(Value::as_str), expected);
+        if expected.is_none() {
+            assert!(body.get("service_tier").is_none());
+        }
+        assert_eq!(body["model"], "gpt-fixture");
+        assert_eq!(body["store"], false);
+        assert_eq!(body["stream"], true);
+    }
+    let mut missing = json!({"input":"hello"});
+    codex::normalize_request(&mut missing, "gpt-fixture").unwrap();
+    assert!(missing.get("service_tier").is_none());
+}
+
 #[test]
 fn codex_terminal_fixture() {
     assert_eq!(

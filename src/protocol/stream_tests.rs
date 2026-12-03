@@ -1,4 +1,52 @@
 use super::*;
+#[test]
+fn claude_tool_arguments_stream_immediately_and_default_only_when_empty() {
+    for fragments in [vec![], vec![""], vec!["{\"x\":", "1}"], vec!["{}"]] {
+        let mut t = StreamTranslator::new(Format::ClaudeMessages, "alias", 42);
+        let mut feed = |event: Value| {
+            let wire = format!("data: {event}\n\n");
+            let mut out = Vec::new();
+            for byte in wire.bytes() {
+                out.extend(t.feed(&[byte]).unwrap());
+            }
+            String::from_utf8(out).unwrap()
+        };
+        feed(json!({"type":"message_start","message":{"id":"r","usage":{}}}));
+        for block in [2, 5] {
+            let opening = feed(
+                json!({"type":"content_block_start","index":block,"content_block":{"type":"tool_use","id":format!("c{block}"),"name":"f","input":{}}}),
+            );
+            assert!(opening.contains("\"arguments\":\"\""));
+            for fragment in &fragments {
+                let out = feed(
+                    json!({"type":"content_block_delta","index":block,"delta":{"type":"input_json_delta","partial_json":fragment}}),
+                );
+                if fragment.is_empty() {
+                    assert!(out.is_empty());
+                } else {
+                    let chunk: Value =
+                        serde_json::from_str(out.trim().strip_prefix("data: ").unwrap()).unwrap();
+                    assert_eq!(
+                        chunk["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"],
+                        *fragment
+                    );
+                }
+            }
+            let stop = json!({"type":"content_block_stop","index":block});
+            let out = feed(stop.clone());
+            if fragments.iter().all(|fragment| fragment.is_empty()) {
+                assert!(out.contains("\"arguments\":\"{}\""));
+            } else {
+                assert!(out.is_empty());
+            }
+            assert!(feed(stop).is_empty());
+        }
+        feed(json!({"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{}}));
+        assert!(feed(json!({"type":"message_stop"})).ends_with("data: [DONE]\n\n"));
+        t.finish().unwrap();
+    }
+}
+
 fn fixture(from: Format, events: &[Value], done: bool) -> (StreamTranslator, String) {
     let mut wire = events
         .iter()
@@ -33,6 +81,44 @@ fn fragmented_chat_text_tools_usage_to_claude() {
     assert!(out.contains("\"cache_read_input_tokens\":3"));
     assert!(out.ends_with("data: {\"type\":\"message_stop\"}\n\n"));
 }
+// Upstream b5978ab2: usage-only chunks are not a generation boundary.
+#[test]
+fn midstream_usage_does_not_close_claude_before_finish_reason() {
+    let mut t = StreamTranslator::new(Format::OpenAiChat, "alias", 42);
+    let mut feed = |event: Value| {
+        let wire = format!("data: {event}\n\n");
+        let mut out = Vec::new();
+        for byte in wire.bytes() {
+            out.extend(t.feed(&[byte]).unwrap());
+        }
+        String::from_utf8(out).unwrap()
+    };
+    feed(json!({"id":"r","choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}));
+    let interim =
+        feed(json!({"id":"r","choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}));
+    assert!(interim.contains("\"input_tokens\":5"));
+    assert!(!interim.contains("message_stop"));
+    assert!(!interim.contains("stop_reason"));
+    let tool = feed(
+        json!({"id":"r","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":"f","arguments":"{}"}}]},"finish_reason":null}]}),
+    );
+    assert!(tool.contains("input_json_delta"));
+    assert!(!tool.contains("message_stop"));
+    // A clean transport EOF is still truncation, even after a valid usage chunk.
+    assert!(t.finish().is_err());
+    let finish = t.feed(b"data: {\"id\":\"r\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n").unwrap();
+    assert!(!String::from_utf8(finish).unwrap().contains("message_stop"));
+    let trailing = t.feed(b"data: {\"id\":\"r\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":4,\"prompt_tokens_details\":{\"cached_tokens\":3}}}\n\n").unwrap();
+    let trailing = String::from_utf8(trailing).unwrap();
+    assert!(trailing.contains("\"input_tokens\":7"));
+    assert!(trailing.contains("\"cache_read_input_tokens\":3"));
+    assert!(trailing.contains("\"output_tokens\":4"));
+    assert!(!trailing.contains("message_stop"));
+    let end = String::from_utf8(t.feed(b"data: [DONE]\n\n").unwrap()).unwrap();
+    assert_eq!(end.matches("event: message_stop").count(), 1);
+    t.finish().unwrap();
+}
+
 #[test]
 fn fragmented_claude_text_tools_and_partial_usage_to_chat() {
     let (t, out) = fixture(

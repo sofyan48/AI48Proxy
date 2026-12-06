@@ -1,0 +1,11 @@
+# Upstream maintenance — 2026-12-07 WIB
+
+Baseline: `a5271562e7af90a14c2839d537df5807774f9a5d` (exact origin/main, distinct from original locally merged main `ec89d855`). Previous PR #4 is verified MERGED and contained in baseline; no open maintenance PR existed.
+
+Inspected upstream range `925a45fe..b2e9927fc1f8be7e4c801f1bec58a8fe6c2a3f00` (27 non-merge commits, git cherry shows no textually equivalent patches). This is a partial semantic port of b2e9927f's multi-value Codex exclusion headers, not full upstream sync. HTTP and native WS share the fork's preparation path; retain repeated nonblank exclude values, skip whitespace-only values and keep Home operator custom-header precedence. Thread/window/beta forwarding already uses case-insensitive Rust HeaderMap. Preserve AI48 Rust architecture, Home-owned credentials/scheduling, RESP/mTLS, payload ordering, billing/accounting and constrained WS support. No SIWC is enabled by this patch.
+
+No textual conflicts: combine upstream behavior with existing Rust contracts, without importing Go executors or overwriting custom code. New Antigravity pooling/failure helpers from origin/main are retained. Remaining upstream auth reconciliation/registry/refresh work belongs to the Home-owned scheduler; Antigravity compaction/replay/schema normalization and plugin/Copilot/Interactions changes require contract-aware adaptations and remain unverified. These are not marked covered.
+
+Home schema fork 31 -> 31, upstream Home 21; no schema/migration changes and no production DB access.
+
+Verification: baseline cargo test --locked --all-targets passes (531 tests, 1 ignored). Identical added regression fixture, same toolchain/environment, forced source rebuild to avoid cross-worktree shared-target cache reuse: baseline FAIL (missing exclusion values), integration PASS for HTTP/WS repeated values and operator override. Integration full suite passes (532 tests, 1 ignored). cargo fmt --all --check and git diff --check pass. Strict cargo clippy --locked --all-targets -- -D warnings fails on BOTH baseline/integration with the same six existing diagnostics: codex_catalog manual_range_contains, ws_recovery two collapsible_if, websocket unnecessary_unwrap, codex_multiagent_tests op_ref and gateway_client_tests collapsible_if. Therefore draft only; no readiness claim, live-provider acceptance, deploy or auto-merge.

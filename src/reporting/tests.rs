@@ -193,6 +193,28 @@ fn local_failures_are_request_scoped_but_real_upstream_failures_are_not() {
 }
 
 #[test]
+fn sharing_quota_feedback_uses_existing_home_contract_without_secrets() {
+    for field in ["type", "code"] {
+        let mut record = UsageRecord {
+            execution_id: "sharing".into(),
+            provider: "codex".into(),
+            ..Default::default()
+        };
+        record.upstream_failure(429, &json!({"error":{field:"subscription_sharing_usage_limit_exceeded", "resets_in_seconds":45,"message":"secret"}}));
+        assert_eq!(
+            serde_json::from_str::<Value>(&record.fail_body).unwrap(),
+            json!({"error":{"type":"usage_limit_reached","resets_in_seconds":45}})
+        );
+        assert!(
+            !usage_payload(&record)
+                .unwrap()
+                .to_string()
+                .contains("secret")
+        );
+    }
+}
+
+#[test]
 fn codex_quota_feedback_preserves_only_home_retry_hints() {
     let mut record = UsageRecord {
         execution_id: "quota".into(),

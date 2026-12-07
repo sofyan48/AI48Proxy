@@ -59,9 +59,21 @@ fn connection_limit(event: &Value) -> bool {
 }
 
 fn usage_limit(body: &Value) -> bool {
-    ["/error/type", "/type", "/body/error/type"]
-        .iter()
-        .any(|p| lower(body, p) == "usage_limit_reached")
+    [
+        "/error/type",
+        "/error/code",
+        "/type",
+        "/code",
+        "/body/error/type",
+        "/body/error/code",
+    ]
+    .iter()
+    .any(|p| {
+        matches!(
+            lower(body, p).as_str(),
+            "usage_limit_reached" | "subscription_sharing_usage_limit_exceeded"
+        )
+    })
 }
 
 fn capacity(body: &Value) -> bool {
@@ -251,6 +263,20 @@ pub(super) fn lost(event_id: &str, not_sent: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sharing_quota_is_credential_scoped_for_error_and_failed_frames() {
+        for field in ["type", "code"] {
+            let error = json!({field:"subscription_sharing_usage_limit_exceeded"});
+            for event in [
+                json!({"type":"error","error":error}),
+                json!({"type":"response.failed","response":{"error":error}}),
+            ] {
+                assert_eq!(status(&event), 429);
+                assert!(credential(status(&event)));
+            }
+        }
+    }
 
     #[test]
     fn classifies_credential_and_business_failures_like_go() {

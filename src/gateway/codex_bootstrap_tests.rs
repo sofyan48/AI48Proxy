@@ -47,6 +47,30 @@ async fn body(response: reqwest::Response) -> String {
 }
 
 #[tokio::test]
+async fn sharing_quota_preserves_account_status_and_reset_hints() {
+    for field in ["type", "code"] {
+        for kind in ["error", "response.failed"] {
+            let error = serde_json::json!({field: "subscription_sharing_usage_limit_exceeded", "resets_in_seconds":45});
+            let event = if kind == "error" {
+                serde_json::json!({"type":kind,"error":error})
+            } else {
+                serde_json::json!({"type":kind,"response":{"error":error}})
+            };
+            let (tx, response) = upstream();
+            send(&tx, &frame(event));
+            drop(tx);
+            let Bootstrap::Rejected(rejected) =
+                bootstrap(response, None, &CancellationToken::new()).await
+            else {
+                panic!("sharing quota must reject before stream commit");
+            };
+            assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(rejected.headers()["retry-after"], "45");
+        }
+    }
+}
+
+#[tokio::test]
 async fn frames_are_held_until_first_generated_event_then_replayed_in_order() {
     let (tx, response) = upstream();
     let cancellation = CancellationToken::new();

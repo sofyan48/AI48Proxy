@@ -311,8 +311,12 @@ impl UsageRecord {
         let mut error = serde_json::Map::new();
         match self.provider.to_ascii_lowercase().as_str() {
             "codex"
-                if body.pointer("/error/type").and_then(Value::as_str)
-                    == Some("usage_limit_reached") =>
+                if ["/error/type", "/error/code"].iter().any(|path| {
+                    matches!(
+                        body.pointer(path).and_then(Value::as_str),
+                        Some("usage_limit_reached" | "subscription_sharing_usage_limit_exceeded")
+                    )
+                }) =>
             {
                 error.insert("type".into(), json!("usage_limit_reached"));
                 for key in ["resets_at", "resets_in_seconds"] {

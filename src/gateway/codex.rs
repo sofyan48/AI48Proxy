@@ -561,7 +561,12 @@ fn bootstrap_rejection(
     };
     let kind = field("type");
     let code = field("code");
-    let usage = kind == "usage_limit_reached";
+    let usage = [kind.as_str(), code.as_str()].iter().any(|value| {
+        matches!(
+            *value,
+            "usage_limit_reached" | "subscription_sharing_usage_limit_exceeded"
+        )
+    });
     let capacity = matches!(
         code.as_str(),
         "" | "turn_rate_limit_exceeded" | "model_at_capacity" | "model_is_at_capacity"
@@ -718,6 +723,8 @@ fn overload(body: &Value) -> bool {
         || code == "server_is_overloaded"
         || kind == "rate_limit_error"
         || code == "rate_limit_exceeded"
+        || kind == "subscription_sharing_usage_limit_exceeded"
+        || code == "subscription_sharing_usage_limit_exceeded"
         || ((kind == "server_error" || code == "server_error")
             && message.contains("you can retry your request"))
 }

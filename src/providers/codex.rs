@@ -70,6 +70,20 @@ pub(super) fn forward_headers(headers: &mut HeaderMap, incoming: &HeaderMap) {
             }
         }
     }
+    for name in ["x-codex-exclude", "x-codex-exclude-stream-fields"] {
+        let values: Vec<_> = incoming
+            .get_all(name)
+            .iter()
+            .filter(|value| value.to_str().is_ok_and(|text| !text.trim().is_empty()))
+            .cloned()
+            .collect();
+        if !values.is_empty() {
+            headers.remove(name);
+            for value in values {
+                headers.append(name, value);
+            }
+        }
+    }
 }
 
 /// Explicit Responses keys only: codex_executor_request.go:cacheHelperDoc reads

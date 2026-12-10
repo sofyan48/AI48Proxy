@@ -189,6 +189,11 @@ impl std::fmt::Display for UpstreamFailure {
 impl Error for UpstreamFailure {}
 
 pub(super) fn event_failure(event: &serde_json::Value, provider: &str) -> Option<UpstreamFailure> {
+    // Google SSE errors use numeric/string codes and RPC status names. Keep this
+    // separate from Codex/Claude classification and preserve sanitized Home hints.
+    if matches!(provider, "gemini" | "vertex" | "antigravity") {
+        return google_event_failure(event, provider);
+    }
     let body = if event.get("error").is_some() {
         event
     } else {
@@ -225,6 +230,79 @@ pub(super) fn event_failure(event: &serde_json::Value, provider: &str) -> Option
     })
 }
 
+fn google_event_failure(event: &serde_json::Value, provider: &str) -> Option<UpstreamFailure> {
+    let event = if let Some(array) = event.as_array() {
+        if array.len() != 1 {
+            return None;
+        }
+        &array[0]
+    } else {
+        event
+    };
+    if [
+        event.get("candidates"),
+        event.pointer("/response/candidates"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+    {
+        return None;
+    }
+    let error = [event.get("error"), event.pointer("/response/error")]
+        .into_iter()
+        .flatten()
+        .find(|v| v.is_object() || v.as_str().is_some_and(|s| !s.trim().is_empty()))?;
+    let integer = |value: &serde_json::Value| -> Option<u16> {
+        let raw = value
+            .as_str()
+            .map(str::trim)
+            .map(str::to_owned)
+            .unwrap_or_else(|| value.to_string());
+        if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        raw.parse().ok()
+    };
+    let code = error
+        .get("code")
+        .and_then(integer)
+        .filter(|c| (400..=599).contains(c))
+        .or_else(|| {
+            error
+                .get("status_code")
+                .and_then(integer)
+                .filter(|c| (400..=599).contains(c))
+        });
+    let status =
+        code.unwrap_or_else(
+            || match error.get("status").and_then(serde_json::Value::as_str) {
+                Some("INVALID_ARGUMENT" | "FAILED_PRECONDITION" | "OUT_OF_RANGE") => 400,
+                Some("UNAUTHENTICATED") => 401,
+                Some("PERMISSION_DENIED") => 403,
+                Some("NOT_FOUND") => 404,
+                Some("ALREADY_EXISTS" | "ABORTED") => 409,
+                Some("RESOURCE_EXHAUSTED") => 429,
+                Some("CANCELLED") => 499,
+                Some("UNKNOWN" | "INTERNAL" | "DATA_LOSS") => 500,
+                Some("UNIMPLEMENTED") => 501,
+                Some("UNAVAILABLE") => 503,
+                Some("DEADLINE_EXCEEDED") => 504,
+                _ => 502,
+            },
+        );
+    let body = serde_json::json!({"error":error});
+    let mut record = crate::reporting::UsageRecord {
+        provider: provider.into(),
+        ..Default::default()
+    };
+    record.upstream_failure(status, &body);
+    Some(UpstreamFailure {
+        status,
+        body: serde_json::from_str(&record.fail_body).unwrap_or_default(),
+    })
+}
+
 pub(super) fn processing_failure(
     record: &mut crate::reporting::UsageRecord,
     error: &anyhow::Error,
@@ -250,6 +328,40 @@ mod tests {
     use super::*;
     use axum::{Router, body::Body, http::Request, routing::get};
     use tower::ServiceExt;
+
+    #[test]
+    fn google_inband_status_regression() {
+        for provider in ["gemini", "vertex", "antigravity"] {
+            for (error, expected) in [
+                (serde_json::json!({"code":"503"}), 503),
+                (serde_json::json!({"code":14,"status":"UNAVAILABLE"}), 503),
+                (
+                    serde_json::json!({"code":true,"status":"RESOURCE_EXHAUSTED"}),
+                    429,
+                ),
+                (serde_json::json!({"code":503.7,"status_code":504}), 504),
+                (serde_json::json!({"code":503.0}), 502),
+                (serde_json::json!({"code":999}), 502),
+            ] {
+                for event in [
+                    serde_json::json!({"error":error}),
+                    serde_json::json!({"response":{"error":error}}),
+                    serde_json::json!([{"error":error}]),
+                ] {
+                    let failure = event_failure(&event, provider).expect("structured Google error");
+                    assert_eq!(failure.status, expected, "{provider}: {event}");
+                }
+            }
+            for event in [
+                serde_json::json!({"error":null}),
+                serde_json::json!({"error":false}),
+                serde_json::json!({"error":" "}),
+                serde_json::json!({"candidates":[{}],"error":{"code":503}}),
+            ] {
+                assert!(event_failure(&event, provider).is_none());
+            }
+        }
+    }
 
     #[test]
     fn rejection_and_identity_fields_are_closed() {

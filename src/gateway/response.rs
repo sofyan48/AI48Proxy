@@ -305,7 +305,10 @@ pub(super) fn streaming(
                                 }
                             }
                             Ok(_) => false,
-                            Err(_) => true,
+                            Err(err) => {
+                                diagnostics::processing_failure(&mut attempt.record, &err, 502);
+                                true
+                            }
                         };
                         attempt.record.failed = flush_failed
                             || usage.failed
@@ -318,7 +321,9 @@ pub(super) fn streaming(
                                 .is_some_and(|events| !events.complete());
                         if attempt.record.failed {
                             diagnostics::stage("sse_finish");
-                            attempt.record.status_code = 502;
+                            if attempt.record.status_code < 400 {
+                                attempt.record.status_code = 502;
+                            }
                         }
                         producer_completed
                             .store(!attempt.record.failed, std::sync::atomic::Ordering::Release);
@@ -329,9 +334,8 @@ pub(super) fn streaming(
                 let bytes = if let Some(events) = &mut antigravity {
                     match events.feed(&bytes, &mut usage) {
                         Ok(bytes) => Bytes::from(bytes),
-                        Err(_) => {
-                            attempt.record.status_code = 502;
-                            attempt.record.failed = true;
+                        Err(err) => {
+                            diagnostics::processing_failure(&mut attempt.record, &err, 502);
                             break;
                         }
                     }

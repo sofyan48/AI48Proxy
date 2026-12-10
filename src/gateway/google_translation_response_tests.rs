@@ -3,6 +3,44 @@ use super::super::provider_matrix_tests::fixture;
 use super::*;
 use serde_json::json;
 
+#[test]
+fn antigravity_inband_failure_retains_home_status_and_hints() {
+    for (code, status) in [(429, "RESOURCE_EXHAUSTED"), (503, "UNAVAILABLE")] {
+        for terminated in [false, true] {
+            let wire = format!(
+                "data: {}{}",
+                json!({"error":{"code":code,"status":status,"message":"PRIVATE_PROVIDER_TEXT"}}),
+                if terminated { "\n\n" } else { "" }
+            );
+            for size in [1, 7, wire.len()] {
+                let mut events = super::super::antigravity::Events::default();
+                let mut usage = Usage::new(upstream::Format::Gemini);
+                let mut failure = None;
+                for chunk in wire.as_bytes().chunks(size) {
+                    if let Err(err) = events.feed(chunk, &mut usage) {
+                        failure = Some(err);
+                        break;
+                    }
+                }
+                let err = failure.unwrap_or_else(|| events.feed(b"\n\n", &mut usage).unwrap_err());
+                let mut record = crate::reporting::UsageRecord::default();
+                diagnostics::processing_failure(&mut record, &err, 502);
+                assert!(record.failed);
+                assert_eq!(record.status_code, code);
+                assert!(!record.fail_body.contains("PRIVATE_PROVIDER_TEXT"));
+            }
+        }
+    }
+    // Both normal chunks and EOF flush must retain the typed upstream failure.
+    let source = include_str!("response.rs");
+    assert_eq!(
+        source
+            .matches("processing_failure(&mut attempt.record, &err, 502)")
+            .count(),
+        2
+    );
+}
+
 fn native() -> Value {
     json!({"candidates":[{"content":{"parts":[{"text":"hello google"}]},"finishReason":"STOP"}],
         "usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":2,

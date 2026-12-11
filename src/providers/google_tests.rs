@@ -207,7 +207,7 @@ fn antigravity_native_envelope_fixture() {
         request.headers()["user-agent"]
             .to_str()
             .unwrap()
-            .starts_with("antigravity/hub/2.29.0")
+            .starts_with("antigravity/hub/2.39.0")
     );
     let envelope = body(&request);
     assert_eq!(envelope["model"], "gemini-2.5-pro");

@@ -17,7 +17,7 @@ mod fidelity_tests;
 
 pub(super) const BASE: &str = "https://daily-cloudcode-pa.googleapis.com";
 const USER_AGENT: &str =
-    "antigravity/hub/2.29.0 (aidev_client; os_type=darwin; arch=arm64; cl=1013060670)";
+    "antigravity/hub/2.39.0 (aidev_client; os_type=darwin; arch=arm64; cl=1038497264)";
 
 pub(super) fn credentials(auth: &Value, protocol: &str, headers: &mut HeaderMap) -> Result<String> {
     ensure!(

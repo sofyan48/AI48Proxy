@@ -197,6 +197,39 @@ async fn codex_responses_bridge_requires_completion_and_reports_images() {
     }
 }
 
+#[tokio::test]
+async fn xai_images_map_1080p_without_overriding_explicit_resolution() {
+    for (fields, aspect, resolution) in [
+        (json!({"size":"1920x1080"}), "16:9", "2k"),
+        (json!({"size":"1080x1920"}), "9:16", "2k"),
+        (json!({"size":"1920x1080","resolution":"1k"}), "16:9", "1k"),
+        (
+            json!({"aspect_ratio":"16:9","resolution":"2k"}),
+            "16:9",
+            "2k",
+        ),
+        (json!({"size":"1024x1024"}), "1:1", "1k"),
+        (json!({"size":"2048x2048"}), "1:1", "2k"),
+    ] {
+        let mut body = json!({"model":"public-alias","prompt":"draw"});
+        body.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let result = fixture::run(
+            "xai",
+            "/v1/images/generations",
+            body,
+            "application/json",
+            r#"{"data":[{"b64_json":"AA=="}]}"#,
+        )
+        .await;
+        assert_eq!(result.status, StatusCode::OK);
+        assert_eq!(result.upstream.body["aspect_ratio"], aspect);
+        assert_eq!(result.upstream.body["resolution"], resolution);
+        assert_eq!(result.usage["image_count"], 1);
+    }
+}
+
 #[test]
 fn video_aliases_facade_and_payload_barrier() {
     let video = &json!({"model":"sora-2-pro","prompt":"waves","seconds":"99","size":"1280x720","image":"https://example.invalid/a.png"});

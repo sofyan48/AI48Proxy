@@ -228,7 +228,11 @@ impl UsageRecord {
     pub fn upstream_status(&mut self, status: u16) {
         self.status_code = status;
         self.failed = !(200..300).contains(&status);
-        self.fail_code.clear();
+        self.fail_code = if status == 405 {
+            "request_scoped".into()
+        } else {
+            String::new()
+        };
         self.fail_body.clear();
     }
 

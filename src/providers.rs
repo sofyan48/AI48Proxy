@@ -465,6 +465,7 @@ pub fn prepare_context(
             }
             owned["attributes"]["timezone"] = timezone.as_str().into();
         }
+        claude::strip_empty_anthropic_text(&mut body, &creds.base_url);
         claude::prepare_body(&mut body, &mut creds.headers, &auth, incoming, creds.oauth)?;
         claude::operator_overrides(
             &mut creds.headers,

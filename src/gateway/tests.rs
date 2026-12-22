@@ -89,6 +89,33 @@ fn home_buckets_become_a_sorted_deduplicated_openai_list() {
 }
 
 #[test]
+fn home_model_order_is_stable_across_bucket_refreshes_without_expanding_scope() {
+    let expected = json!({"object":"list", "data":[
+        {"id":"alpha", "object":"model", "created":11, "owned_by":"anthropic"},
+        {"id":"beta", "object":"model", "created":22, "owned_by":"gemini"},
+        {"id":"zeta", "object":"model", "created":33, "owned_by":"gemini"}
+    ]});
+    for iteration in 0..20 {
+        let mut entries = vec![
+            json!({"id":"zeta", "created":33}),
+            json!({"id":" beta ", "created":22}),
+        ];
+        if iteration % 2 == 0 {
+            entries.reverse();
+        }
+        let snapshot = json!({
+            "gemini": entries,
+            "claude": [{"id":"alpha", "created":11, "owned_by":"anthropic"}]
+        });
+        assert_eq!(openai_models(&snapshot), Some(expected.clone()));
+    }
+    // Home owns availability: a later scoped snapshot may remove a model entirely.
+    let refreshed = openai_models(&json!({"gemini":[{"id":"beta", "created":22}]})).unwrap();
+    assert_eq!(refreshed["data"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["data"][0]["id"], "beta");
+}
+
+#[test]
 fn selected_retry_limit_overrides_global_in_both_directions() {
     let global = config("request-retry: 4\n");
     let mut selected = selection("custom");

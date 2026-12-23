@@ -309,6 +309,35 @@ async fn feedback_429_consumes_body_and_reports_only_allowlisted_quota_hints() {
 }
 
 #[tokio::test]
+async fn method_not_allowed_feedback_preserves_request_scope_and_rule_precedence() {
+    use crate::config::execution::{ErrorAction, RequestScopedRule};
+    let home = Home::new().await;
+    let (client, _subscription) = home.start().await;
+    let mut attempt = home.attempt(client.clone(), "xai").await;
+    let mut result = Ok(upstream(405, SECRET).await);
+    bounded(observe_result(&mut result, &mut attempt)).await;
+    assert!(attempt.record.failed);
+    assert_eq!(attempt.record.status_code, 405);
+    assert_eq!(attempt.record.fail_code, "request_scoped");
+    assert!(attempt.record.fail_body.is_empty());
+    let rules = [RequestScopedRule {
+        status: 405,
+        substrings: vec![SECRET.into()],
+        action: "continue-and-cooldown".into(),
+        ..Default::default()
+    }];
+    let mut result = Ok(upstream(405, SECRET).await);
+    let action = super::observe_result_with_rules(&mut result, &mut attempt, &rules).await;
+    assert_eq!(action, Some(ErrorAction::ContinueAndCooldown));
+    assert_eq!(attempt.record.fail_code, "force_cooldown");
+    let payload = finish(&client, attempt);
+    assert_eq!(payload["fail"]["status_code"], 405);
+    assert_eq!(payload["fail"]["code"], "force_cooldown");
+    assert!(!payload.to_string().contains(SECRET));
+    client.fence();
+}
+
+#[tokio::test]
 async fn claude_rejection_keeps_reset_header_and_safe_home_attribution() {
     let home = Home::new().await;
     let (client, _subscription) = home.start().await;

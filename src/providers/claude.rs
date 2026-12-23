@@ -14,6 +14,36 @@ mod wire;
 #[path = "claude_contract_tests.rs"]
 mod contract_tests;
 
+/// Anthropic rejects empty text blocks; third-party gateways keep their own policy.
+/// Run before operator payload rules so explicit overrides remain authoritative.
+pub(super) fn strip_empty_anthropic_text(body: &mut Value, base_url: &str) {
+    if !url::Url::parse(base_url)
+        .ok()
+        .is_some_and(|url| url.host_str() == Some("api.anthropic.com"))
+    {
+        return;
+    }
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    messages.retain_mut(|message| {
+        let assistant = message.get("role").and_then(Value::as_str) == Some("assistant");
+        let Some(content) = message.get_mut("content").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let before = content.len();
+        content.retain(|block| {
+            !(block.get("type").and_then(Value::as_str) == Some("text")
+                && block.get("text").and_then(Value::as_str) == Some(""))
+        });
+        !(assistant && before > 0 && content.is_empty())
+    });
+}
+
+#[cfg(test)]
+#[path = "claude_empty_text_tests.rs"]
+mod empty_text_tests;
+
 pub(super) fn headers(headers: &mut HeaderMap) -> Result<()> {
     for (name, value) in [
         ("user-agent", "claude-cli/2.1.321 (external, cli)"),

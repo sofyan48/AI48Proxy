@@ -10,6 +10,42 @@ fn selected(auth: Value) -> Selection {
 }
 
 #[test]
+fn hub_fallback_matches_upstream_239_without_overriding_home_identity() {
+    let expected =
+        "antigravity/hub/2.39.0 (aidev_client; os_type=darwin; arch=arm64; cl=1038497264)";
+    for (attributes, metadata, want) in [
+        (json!({}), json!({}), expected),
+        (
+            json!({}),
+            json!({"user_agent":"home-managed-identity"}),
+            "home-managed-identity",
+        ),
+        (
+            json!({"user_agent":"operator-identity"}),
+            json!({"user_agent":"home-managed-identity"}),
+            "operator-identity",
+        ),
+    ] {
+        let mut auth = json!({"attributes":attributes,"metadata":metadata});
+        auth["metadata"]["access_token"] = json!("fixture");
+        auth["metadata"]["project_id"] = json!("fixture-project");
+        let mut headers = HeaderMap::new();
+        assert_eq!(credentials(&auth, "gemini", &mut headers).unwrap(), BASE);
+        assert_eq!(headers["user-agent"], want);
+        assert!(headers["authorization"].is_sensitive());
+    }
+    let mut headers = HeaderMap::new();
+    assert!(
+        credentials(
+            &json!({"metadata":{"access_token":"fixture"}}),
+            "gemini",
+            &mut headers
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn configured_user_agent_matches_go_runtime_not_onboarding() {
     let long = format!("{USER_AGENT} google-api-nodejs-client/10.3.0");
     for (input, expected) in [

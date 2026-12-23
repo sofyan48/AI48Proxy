@@ -35,8 +35,8 @@ pub fn xai_request(body: &Value, model: &str, form: Option<&Form>, edit: bool) -
     };
     let aspect = match size.as_str() {
         "1024x1024" | "2048x2048" | "1:1" => "1:1",
-        "1792x1024" | "16:9" => "16:9",
-        "1024x1792" | "9:16" => "9:16",
+        "1792x1024" | "1920x1080" | "16:9" => "16:9",
+        "1024x1792" | "1080x1920" | "9:16" => "9:16",
         "9:20" => "9:20",
         "20:9" => "20:9",
         "1536x1024" | "3:2" => "3:2",
@@ -49,7 +49,7 @@ pub fn xai_request(body: &Value, model: &str, form: Option<&Form>, edit: bool) -
     let resolution = text(body, "resolution").to_ascii_lowercase();
     let resolution = match resolution.as_str() {
         "1k" | "2k" => resolution.as_str(),
-        _ if size.contains("2048") => "2k",
+        _ if matches!(size.as_str(), "1920x1080" | "1080x1920") || size.contains("2048") => "2k",
         _ if !edit => "1k",
         _ => "",
     };

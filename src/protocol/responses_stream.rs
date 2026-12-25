@@ -269,6 +269,52 @@ mod tests {
     }
 
     #[test]
+    fn terminal_sse_headers_do_not_override_payload_type() {
+        // Upstream #9303: transport event names must not truncate typed deltas.
+        for header in [
+            "response.completed",
+            "response.incomplete",
+            "response.done",
+            "response.failed",
+            "response.error",
+            "error",
+        ] {
+            let mut translator = StreamTranslator::new("home-alias", true);
+            let wire = format!(
+                "event: {header}\r\ndata: {{\"type\":\"response.output_text.delta\",\"delta\":\"retained\"}}\r\n\r\n"
+            );
+            let mut output = Vec::new();
+            for byte in wire.bytes() {
+                output.extend(translator.feed(&[byte]).unwrap());
+            }
+            assert!(
+                translator.finish().is_err(),
+                "premature completion: {header}"
+            );
+            let text = String::from_utf8(output).unwrap();
+            assert!(text.contains("retained"), "lost delta: {header}");
+            assert!(!text.contains("[DONE]"), "premature DONE: {header}");
+            let chunks = feed(
+                &mut translator,
+                json!({"type":"response.completed","response":{
+                    "id":"resp_real","status":"completed","output":[],
+                    "usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}}),
+            );
+            translator.finish().unwrap();
+            assert_eq!(chunks.last().unwrap()["usage"]["total_tokens"], 5);
+        }
+
+        // A benign header must likewise never hide a typed upstream failure.
+        let mut translator = StreamTranslator::new("home-alias", false);
+        assert!(
+            translator
+                .feed(b"event: response.output_text.delta\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"fixture\"}}}\n\n")
+                .is_err()
+        );
+        assert!(translator.finish().is_err());
+    }
+
+    #[test]
     fn unknown_arguments_wait_for_complete_tool_fallback() {
         let item = json!({"type":"function_call","call_id":"call_fixture",
             "name":"read_file","arguments":"{\"path\":\"README.md\"}"});

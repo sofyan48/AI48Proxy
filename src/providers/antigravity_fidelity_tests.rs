@@ -10,6 +10,44 @@ fn selected(auth: Value) -> Selection {
 }
 
 #[test]
+fn normalized_system_instruction_keeps_literal_html_on_wire() {
+    // Upstream 4c87b054c fixes Go HTML escaping. Preserve the Rust serializer's
+    // existing literal wire representation without changing replay restrictions.
+    let selection = selected(json!({"metadata":{"project_id":"fixture-project"}}));
+    let system = "<identity>\nAntigravity & friends\n</identity>";
+    let rules = "<rules>1 < 2 && 3 > 2</rules>";
+    let user = "<USER_REQUEST>hi & bye</USER_REQUEST>";
+    let mut body = json!({
+        "systemInstruction":{"role":"system","parts":[{"text":system},{"text":rules}]},
+        "contents":[{"role":"user","parts":[{"text":user}]}]
+    });
+    normalize(&mut body, &selection).unwrap();
+    let wire = serde_json::to_vec(&body).unwrap();
+    let text = std::str::from_utf8(&wire).unwrap();
+    for escaped in [r"\u003c", r"\u003e", r"\u0026"] {
+        assert!(!text.contains(escaped), "HTML escaped on wire: {escaped}");
+    }
+    for literal in ["<identity>", "Antigravity & friends", rules, user] {
+        assert!(
+            text.contains(literal),
+            "missing literal wire text: {literal}"
+        );
+    }
+    let decoded: Value = serde_json::from_slice(&wire).unwrap();
+    assert_eq!(
+        decoded["request"]["systemInstruction"]["parts"][0]["text"],
+        system
+    );
+    assert_eq!(
+        decoded["request"]["systemInstruction"]["parts"][1]["text"],
+        rules
+    );
+    assert_eq!(decoded["request"]["contents"][0]["parts"][0]["text"], user);
+    assert_eq!(decoded["project"], "fixture-project");
+    assert_eq!(decoded["model"], "gemini-3-flash");
+}
+
+#[test]
 fn hub_fallback_matches_upstream_239_without_overriding_home_identity() {
     let expected =
         "antigravity/hub/2.39.0 (aidev_client; os_type=darwin; arch=arm64; cl=1038497264)";

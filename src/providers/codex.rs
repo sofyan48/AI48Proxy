@@ -32,7 +32,7 @@ pub(super) fn headers(headers: &mut HeaderMap, auth: &Value, oauth: bool) -> Res
     insert(
         headers,
         "user-agent",
-        "codex-tui/0.154.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.154.0)",
+        "codex-tui/0.180.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.180.0)",
     )?;
     if oauth {
         insert(headers, "originator", "codex-tui")?;

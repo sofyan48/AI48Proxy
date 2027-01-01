@@ -9,6 +9,9 @@ mod cache;
 #[path = "claude_wire_detection.rs"]
 mod detection;
 #[cfg(test)]
+#[path = "claude_shared_date_tests.rs"]
+mod shared_date_tests;
+#[cfg(test)]
 #[path = "claude_wire_tests.rs"]
 mod tests;
 
@@ -143,6 +146,18 @@ fn identity(text: &str) -> bool {
     )
 }
 
+fn strip_date_reminders(mut text: &str) -> &str {
+    while text.starts_with(DATE_PREFIX) {
+        let Some(end) = text.find("</system-reminder>") else {
+            break;
+        };
+        text = &text[end + "</system-reminder>".len()..];
+        // Remove framing newlines, not indentation in the user's prompt.
+        text = text.trim_start_matches(['\r', '\n']);
+    }
+    text
+}
+
 fn reminder(text: &str) -> bool {
     text.starts_with("<system-reminder>") && text.contains("</system-reminder>")
 }
@@ -225,7 +240,9 @@ fn cloak(body: &mut Value, strict: bool, date: &str) -> Result<()> {
             content.as_str().or_else(|| {
                 content.as_array()?.iter().find_map(|b| {
                     let text = b["text"].as_str()?;
-                    (b["type"] == "text" && !reminder(text)).then_some(text)
+                    let text = strip_date_reminders(text);
+                    (b["type"] == "text" && !text.trim().is_empty() && !reminder(text))
+                        .then_some(text)
                 })
             })
         })
@@ -331,10 +348,22 @@ fn cloak(body: &mut Value, strict: bool, date: &str) -> Result<()> {
             }
         }
         let mut content = content_blocks(&body["messages"][first]["content"])?;
-        content.retain(|b| {
-            !b["text"]
-                .as_str()
-                .is_some_and(|t| t.starts_with(DATE_PREFIX))
+        content.retain_mut(|b| {
+            if b["type"] != "text" {
+                return true;
+            }
+            let Some(text) = b["text"].as_str() else {
+                return true;
+            };
+            let remaining = strip_date_reminders(text);
+            if remaining == text {
+                return true;
+            }
+            if remaining.trim().is_empty() {
+                return false;
+            }
+            b["text"] = Value::String(remaining.to_owned());
+            true
         });
         if let Some(b) = content.iter_mut().find(|b| {
             b["type"] == "text"
@@ -342,7 +371,10 @@ fn cloak(body: &mut Value, strict: bool, date: &str) -> Result<()> {
                     .as_str()
                     .is_some_and(|t| !t.trim().is_empty() && !reminder(t))
         }) {
-            b["cache_control"] = json!({"type":"ephemeral"});
+            b.as_object_mut()
+                .unwrap()
+                .entry("cache_control")
+                .or_insert_with(|| json!({"type":"ephemeral"}));
         }
         let at = content
             .iter()

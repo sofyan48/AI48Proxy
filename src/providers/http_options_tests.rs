@@ -266,6 +266,35 @@ fn continuation_follows_go_delete_and_send_contract() {
 }
 
 #[test]
+fn codex_current_default_retains_header_precedence() {
+    let expected = "codex-tui/0.180.0 (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; 0.180.0)";
+    for oauth in [false, true] {
+        let mut headers = HeaderMap::new();
+        codex::headers(&mut headers, &json!({}), oauth).unwrap();
+        assert_eq!(headers["user-agent"], expected);
+        let mut incoming = HeaderMap::new();
+        insert(&mut incoming, "user-agent", "caller-agent").unwrap();
+        codex::request_headers(&mut headers, &incoming, &config(), &json!({}), oauth).unwrap();
+        assert_eq!(headers["user-agent"], "caller-agent");
+        let configured =
+            Config::parse(b"credential-concurrency: {lifecycle-config-revision: 7}\ncodex-header-defaults: {user-agent: configured-agent}\n")
+                .unwrap();
+        codex::request_headers(&mut headers, &incoming, &configured, &json!({}), oauth).unwrap();
+        assert_eq!(
+            headers["user-agent"],
+            if oauth {
+                "configured-agent"
+            } else {
+                "caller-agent"
+            }
+        );
+        let auth = json!({"attributes":{"header:user-agent":"credential-agent"}});
+        codex::request_headers(&mut headers, &incoming, &configured, &auth, oauth).unwrap();
+        assert_eq!(headers["user-agent"], "credential-agent");
+    }
+}
+
+#[test]
 fn go_header_defaults_and_credential_precedence() {
     let selected = selection(
         "codex",
